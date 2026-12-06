@@ -1,7 +1,7 @@
 name: Compilar Kodi APK
 
 on:
-  workflow_dispatch: # Te permite iniciarlo manualmente con un botón en Actions
+  workflow_dispatch:
 
 jobs:
   build-android:
@@ -11,12 +11,18 @@ jobs:
       - name: Descargar código del repositorio
         uses: actions/checkout@v4
 
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Instalar dependencias de Linux
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake autopoint build-essential cmake curl \
-            default-jdk gawk g++ git gperf libtool nasm ninja-build \
+            gawk g++ git gperf libtool nasm ninja-build \
             pkg-config python3 unzip zip yasm zlib1g-dev libssl-dev
 
       - name: Configurar Android SDK y NDK
@@ -50,4 +56,3 @@ jobs:
         with:
           name: SegoviaTV-Kodi-arm64
           path: SegoviaTV_Kodi_Integrado/**/*.apk
-          
