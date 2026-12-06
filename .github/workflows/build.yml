@@ -27,23 +27,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            autoconf automake autopoint build-essential \
-            cmake curl gawk g++ git gperf libtool \
+            autoconf automake autopoint bison \
+            build-essential cmake curl flex \
+            gawk g++ git gperf libtool \
+            lib32stdc++6 lib32z1 lib32z1-dev \
             libcurl4-openssl-dev libssl-dev \
             nasm ninja-build pkg-config \
             python3 unzip zip yasm zlib1g-dev
 
       - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      - name: Instalar SDK y NDK
+      - name: Instalar Android SDK y NDK
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-37" \
+          sdkmanager --install \
+            "platforms;android-37.0" \
             "build-tools;37.0.0" \
             "ndk;${NDK_VERSION}"
+
+      - name: Aceptar licencias Android
+        run: |
+          yes | sdkmanager --licenses
 
       - name: Configurar variables Android
         run: |
@@ -51,31 +57,46 @@ jobs:
           echo "NDKROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "SDKROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Comprobar estructura del código
+      - name: Comprobar código fuente
         run: |
           test -d "$KODI_SOURCE"
           test -f "$KODI_SOURCE/tools/depends/bootstrap"
           test -f "$KODI_SOURCE/docs/README.Android.md"
-          echo "Código fuente Kodi encontrado"
+          echo "Fuente Kodi encontrada correctamente"
 
-      - name: Preparar directorios
+      - name: Crear directorios de compilación
         run: |
           mkdir -p "$HOME/android-tools/xbmc-tarballs"
           mkdir -p "$HOME/android-tools/xbmc-depends"
+          mkdir -p "$HOME/kodi-build"
 
-      - name: Bootstrap Kodi
+      - name: Crear clave de firma debug
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkey \
+            -keystore "$HOME/.android/debug.keystore" \
+            -alias androiddebugkey \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -storepass android \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000
+
+      - name: Preparar Bootstrap Kodi
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
         run: |
           chmod +x bootstrap
           bash ./bootstrap
 
-      - name: Configurar dependencias Android ARM64
+      - name: Configurar dependencias Kodi ARM64
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
         run: |
           ./configure \
             --with-tarballs="$HOME/android-tools/xbmc-tarballs" \
             --host=aarch64-linux-android \
             --with-sdk-path="$ANDROID_HOME" \
+            --with-ndk-path="$ANDROID_NDK_HOME" \
             --prefix="$HOME/android-tools/xbmc-depends"
 
       - name: Compilar dependencias Kodi
@@ -83,29 +104,36 @@ jobs:
         run: |
           make -j2
 
-      - name: Configurar sistema CMake
+      - name: Configurar compilación CMake
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
-          make -C tools/depends/target/cmakebuildsys
+          make -C tools/depends/target/cmakebuildsys \
+            BUILD_DIR="$HOME/kodi-build"
 
-      - name: Compilar Kodi
+      - name: Compilar motor Kodi
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
+          cd "$HOME/kodi-build"
           make -j2
 
       - name: Generar APK
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
+          cd "$HOME/kodi-build"
           make apk
 
-      - name: Localizar APK
+      - name: Buscar APK generado
         run: |
-          find "$KODI_SOURCE" -type f -name "*.apk" -print
+          mkdir -p "$RUNNER_TEMP/apk"
+          find "$KODI_SOURCE" -type f -name "*.apk" \
+            -exec cp {} "$RUNNER_TEMP/apk/" \;
+          ls -lh "$RUNNER_TEMP/apk"
 
       - name: Subir APK para descargar
         uses: actions/upload-artifact@v4
         with:
           name: SegoviaTV-Kodi-ARM64
-          path: SegoviaTV_Kodi_Integrado/**/*.apk
+          path: ${{ runner.temp }}/apk/*.apk
           if-no-files-found: error
           retention-days: 7
+          
