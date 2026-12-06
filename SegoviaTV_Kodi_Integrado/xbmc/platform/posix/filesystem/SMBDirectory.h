@@ -1,0 +1,31 @@
+/*
+ *  Copyright (C) 2005-2018 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "MediaSource.h"
+#include "SMBFile.h"
+#include "filesystem/IDirectory.h"
+
+namespace XFILE
+{
+class CSMBDirectory : public IDirectory
+{
+public:
+  CSMBDirectory(void);
+  ~CSMBDirectory(void) override;
+  bool GetDirectory(const CURL& url, CFileItemList &items) override;
+  CacheType GetCacheType(const CURL& url) const override { return CacheType::ONCE; }
+  bool Create(const CURL& url) override;
+  bool Exists(const CURL& url) override;
+  bool Remove(const CURL& url) override;
+
+private:
+  SMBCFILE* OpenDir(CSmbContext& context, const CURL& url, std::string& strAuth);
+};
+}
