@@ -8,8 +8,8 @@ jobs:
     runs-on: ubuntu-22.04
 
     env:
-      ANDROID_HOME: ${{ runner.temp }}/android-sdk
-      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       NDK_VERSION: 28.2.13676358
       KODI_SOURCE: SegoviaTV_Kodi_Integrado
 
@@ -45,12 +45,18 @@ jobs:
             "build-tools;37.0.0" \
             "ndk;${NDK_VERSION}"
 
+      - name: Configurar variables Android
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "NDKROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "SDKROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
       - name: Comprobar estructura del código
         run: |
           test -d "$KODI_SOURCE"
           test -f "$KODI_SOURCE/tools/depends/bootstrap"
           test -f "$KODI_SOURCE/docs/README.Android.md"
-          echo "Código fuente Kodi encontrado correctamente"
+          echo "Código fuente Kodi encontrado"
 
       - name: Preparar directorios
         run: |
@@ -72,12 +78,12 @@ jobs:
             --with-sdk-path="$ANDROID_HOME" \
             --prefix="$HOME/android-tools/xbmc-depends"
 
-      - name: Compilar dependencias
+      - name: Compilar dependencias Kodi
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
         run: |
           make -j2
 
-      - name: Preparar sistema CMake de Kodi
+      - name: Configurar sistema CMake
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
           make -C tools/depends/target/cmakebuildsys
@@ -87,12 +93,12 @@ jobs:
         run: |
           make -j2
 
-      - name: Generar APK Android
+      - name: Generar APK
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
           make apk
 
-      - name: Buscar APK generado
+      - name: Localizar APK
         run: |
           find "$KODI_SOURCE" -type f -name "*.apk" -print
 
