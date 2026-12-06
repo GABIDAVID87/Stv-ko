@@ -1,0 +1,53 @@
+name: Compilar Kodi APK
+
+on:
+  workflow_dispatch: # Te permite iniciarlo manualmente con un botón en Actions
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias de Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake autopoint build-essential cmake curl \
+            default-jdk gawk g++ git gperf libtool nasm ninja-build \
+            pkg-config python3 unzip zip yasm zlib1g-dev libssl-dev
+
+      - name: Configurar Android SDK y NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-33 build-tools;33.0.2 ndk;25.2.9519653'
+
+      - name: Compilar dependencias de Kodi (tools/depends)
+        working-directory: SegoviaTV_Kodi_Integrado/tools/depends
+        run: |
+          ./bootstrap
+          ./configure \
+            --with-tarballs=$HOME/android-tools/xbmc-tarballs \
+            --host=aarch64-linux-android \
+            --with-sdk-path=$ANDROID_HOME \
+            --with-ndk-path=$ANDROID_HOME/ndk/25.2.9519653 \
+            --prefix=$HOME/android-tools/xbmc-depends
+          make -j$(nproc)
+
+      - name: Configurar CMake y compilar Kodi
+        working-directory: SegoviaTV_Kodi_Integrado
+        run: |
+          mkdir -p $HOME/kodi-build
+          make -C tools/depends/target/cmakebuildsys BUILD_DIR=$HOME/kodi-build
+          cd $HOME/kodi-build
+          make -j$(nproc)
+          make apk
+
+      - name: Subir APK para descargar
+        uses: actions/upload-artifact@v4
+        with:
+          name: SegoviaTV-Kodi-arm64
+          path: SegoviaTV_Kodi_Integrado/**/*.apk
+          
