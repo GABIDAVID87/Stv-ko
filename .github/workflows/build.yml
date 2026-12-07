@@ -23,6 +23,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Verificar Java 17
+        shell: bash
+        run: |
+          set -e
+          echo "JAVA_HOME=$JAVA_HOME"
+          java -version
+          javac -version
+          java -version 2>&1 | grep -q 'version "17'
+
       - name: Instalar dependencias de Linux
         run: |
           sudo apt-get update
@@ -169,7 +178,7 @@ jobs:
               content
           )
 
-          # Eliminar todas las declaraciones compileSdk anteriores.
+          # Eliminar declaraciones compileSdk anteriores.
           content = re.sub(
               r"(?m)^[ \t]*compileSdk(?:Version)?\s*(?:=\s*)?\d+[ \t]*\n",
               "",
@@ -218,7 +227,7 @@ jobs:
                   "ERROR: No se encontró el kotlin.sourceSets antiguo esperado"
               )
 
-          # Comprobar que queda el bloque kotlin para compilerOptions.
+          # Localizar el bloque kotlin.
           kotlin_match = re.search(
               r"(?m)^kotlin\s*\{",
               content
@@ -229,7 +238,7 @@ jobs:
                   "ERROR: No se encontró kotlin { }"
               )
 
-          # Agregar el directorio Kotlin mediante AndroidSourceSet.kotlin.
+          # Configurar el directorio Kotlin mediante AndroidSourceSet.
           migration = '''
           android.sourceSets.named("main") {
               kotlin.directories.add("java")
@@ -243,16 +252,47 @@ jobs:
               + content[kotlin_match.start():]
           )
 
-          # Verificar que no quede la configuración antigua.
-          if re.search(r"(?m)^[ \t]*kotlinOptions\s*\{", content):
-              raise SystemExit("ERROR: Sigue existiendo kotlinOptions")
+          # Volver a localizar kotlin después de insertar la migración.
+          kotlin_match = re.search(
+              r"(?m)^kotlin\s*\{",
+              content
+          )
 
-          if re.search(
-              r"(?m)^[ \t]*sourceSets\s*\{\s*$",
-              content[content.find("kotlin {"):],
-          ):
+          if not kotlin_match:
               raise SystemExit(
-                  "ERROR: Sigue existiendo kotlin.sourceSets"
+                  "ERROR: No se encontró kotlin { } después de migrar"
+              )
+
+          # Garantizar JVM 17 dentro de kotlin.compilerOptions.
+          if "JvmTarget.JVM_17" not in content:
+              compiler_options = '''
+              compilerOptions {
+                  jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+              }
+
+          '''
+
+              content = (
+                  content[:kotlin_match.end()]
+                  + "\n"
+                  + compiler_options
+                  + content[kotlin_match.end():]
+              )
+
+          # Verificaciones finales.
+          if re.search(r"(?m)^[ \t]*kotlinOptions\s*\{", content):
+              raise SystemExit(
+                  "ERROR: Sigue existiendo kotlinOptions"
+              )
+
+          if "kotlin.directories.add(\"java\")" not in content:
+              raise SystemExit(
+                  "ERROR: No se agregó el directorio Kotlin"
+              )
+
+          if "JvmTarget.JVM_17" not in content:
+              raise SystemExit(
+                  "ERROR: No se configuró JVM 17"
               )
 
           compile_sdks = re.findall(
@@ -265,14 +305,23 @@ jobs:
                   f"ERROR: Se encontraron {len(compile_sdks)} compileSdk"
               )
 
-          if "kotlin.directories.add(\"java\")" not in content:
+          # Comprobar que el antiguo sourceSets no siga dentro de kotlin.
+          start = content.find("kotlin {")
+          end = content.find("\n}", start)
+
+          if start == -1 or end == -1:
               raise SystemExit(
-                  "ERROR: No se agregó el directorio Kotlin"
+                  "ERROR: No se pudo verificar el bloque kotlin"
               )
 
-          if "JvmTarget.JVM_17" not in content:
+          kotlin_block = content[start:end]
+
+          if re.search(
+              r"(?m)^[ \t]*sourceSets\s*\{",
+              kotlin_block
+          ):
               raise SystemExit(
-                  "ERROR: Falta JVM 17"
+                  "ERROR: Sigue existiendo kotlin.sourceSets"
               )
 
           path.write_text(content)
@@ -331,10 +380,7 @@ jobs:
 
           grep -q 'kotlin.directories.add("java")' "$BUILD_FILE"
 
-          if grep -A5 'kotlin {' "$BUILD_FILE" | grep -q 'sourceSets'; then
-            echo "ERROR: Sigue existiendo kotlin.sourceSets"
-            exit 1
-          fi
+          grep -q 'JvmTarget.JVM_17' "$BUILD_FILE"
 
           echo "Configuración verificada"
 
