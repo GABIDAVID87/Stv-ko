@@ -40,11 +40,13 @@ jobs:
         with:
           packages: 'platform-tools'
 
+      # ANDROID API 36
+
       - name: Instalar Android SDK y NDK
         run: |
           sdkmanager --install \
-            "platforms;android-37" \
-            "build-tools;37.0.0" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
             "ndk;${NDK_VERSION}"
 
       - name: Aceptar licencias Android
@@ -71,7 +73,7 @@ jobs:
           mkdir -p "$HOME/android-tools/xbmc-depends"
           mkdir -p "$HOME/kodi-build"
 
-      # RECUPERAR CACHÉ
+      # CACHÉ
 
       - name: Recuperar caché de Kodi
         uses: actions/cache/restore@v4
@@ -86,7 +88,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-segovia-kodi-arm64-
 
-      # FIRMA DEBUG
+      # FIRMA
 
       - name: Crear clave de firma debug
         run: |
@@ -154,9 +156,6 @@ jobs:
 
           test -f "$BUILD_FILE"
 
-          echo "Configuración original:"
-          cat "$BUILD_FILE"
-
           python3 - "$BUILD_FILE" <<'PY'
           import pathlib
           import re
@@ -165,18 +164,24 @@ jobs:
           path = pathlib.Path(sys.argv[1])
           content = path.read_text()
 
-          # Eliminar plugin Kotlin redundante de AGP 9.
+          # Retirar plugin Kotlin redundante en AGP 9.
           content = re.sub(
               r"(?m)^[ \t]*(?:id\s*\(?\s*['\"]org\.jetbrains\.kotlin\.android['\"]\s*\)?|apply\s+plugin:\s*['\"](?:org\.jetbrains\.kotlin\.android|kotlin-android)['\"])[ \t]*\n",
               "",
               content
           )
 
-          # Añadir compileSdk si no existe.
-          if not re.search(
+          # Configurar API 36.
+          if re.search(
               r"(?m)^\s*compileSdk(?:Version)?\s*(?:\(?\s*)\d+",
               content
           ):
+              content = re.sub(
+                  r"(?m)^(\s*)compileSdk(?:Version)?\s*(?:\(?\s*)\d+.*$",
+                  r"\g<1>compileSdk 36",
+                  content
+              )
+          else:
               match = re.search(
                   r"(?m)^(\s*)android\s*\{",
                   content
@@ -184,7 +189,7 @@ jobs:
 
               if not match:
                   raise SystemExit(
-                      "ERROR: No se encontró el bloque android {}"
+                      "ERROR: No se encontró el bloque android"
                   )
 
               indent = match.group(1) + "    "
@@ -194,14 +199,14 @@ jobs:
                   content[:insertion]
                   + "\n"
                   + indent
-                  + "compileSdk 37\n"
+                  + "compileSdk 36\n"
                   + content[insertion:]
               )
 
           path.write_text(content)
 
-          print("Configuración corregida:")
-          print(path.read_text())
+          print("Gradle configurado para Android API 36")
+          print(content)
           PY
 
       # PERMISOS GRADLE
@@ -226,7 +231,7 @@ jobs:
             ls -l "$WRAPPER"
           done
 
-          echo "Permisos Gradle corregidos"
+          echo "Permisos corregidos"
 
       # GENERAR APK
 
@@ -234,8 +239,6 @@ jobs:
         run: |
           set -e
           cd "$HOME/kodi-build"
-
-          echo "Iniciando generación del APK..."
           make apk
 
       # GUARDAR CACHÉ
