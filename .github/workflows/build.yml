@@ -144,9 +144,9 @@ jobs:
           cd "$HOME/kodi-build"
           make -j2
 
-      # CORREGIR GRADLE Y AGP 9
+      # CORREGIR GRADLE AGP 9 Y KOTLIN
 
-      - name: Corregir configuración Gradle de Kodi
+      - name: Migrar configuración Gradle de Kodi a AGP 9
         run: |
           set -e
 
@@ -162,14 +162,21 @@ jobs:
           path = pathlib.Path(sys.argv[1])
           content = path.read_text()
 
-          # 1. Quitar el plugin Kotlin redundante de AGP 9.
-          content = re.sub(
+          # Eliminar plugin Kotlin redundante de AGP 9.
+          content, plugin_count = re.subn(
               r"""(?m)^[ \t]*(?:id\s*\(?\s*['"]org\.jetbrains\.kotlin\.android['"]\s*\)?|apply\s+plugin:\s*['"](?:org\.jetbrains\.kotlin\.android|kotlin-android)['"])[ \t]*\n""",
               "",
               content
           )
 
-          # 2. Localizar el bloque android.
+          # Eliminar todas las declaraciones compileSdk anteriores.
+          content = re.sub(
+              r"(?m)^[ \t]*compileSdk(?:Version)?\s*(?:=\s*)?\d+[ \t]*\n",
+              "",
+              content
+          )
+
+          # Insertar una única API 36 dentro de android.
           android_match = re.search(
               r"(?m)^android\s*\{",
               content
@@ -178,40 +185,40 @@ jobs:
           if not android_match:
               raise SystemExit("ERROR: No se encontró android { }")
 
-          # 3. Eliminar TODAS las declaraciones compileSdk del archivo.
-          content = re.sub(
-              r"(?m)^[ \t]*compileSdk(?:Version)?\s*(?:=\s*)?\d+[ \t]*\n",
-              "",
-              content
-          )
-
-          # 4. Insertar una sola declaración compileSdk 36.
-          android_match = re.search(
-              r"(?m)^android\s*\{",
-              content
-          )
-
-          insertion = android_match.end()
-
           content = (
-              content[:insertion]
+              content[:android_match.end()]
               + "\n    compileSdk 36\n"
-              + content[insertion:]
+              + content[android_match.end():]
           )
 
-          # 5. Eliminar kotlinOptions del bloque android.
-          content, removed = re.subn(
-              r"(?ms)^[ \t]*kotlinOptions\s*\{\s*jvmTarget\s*=\s*['\"]17['\"]\s*\}[ \t]*\n?",
+          # Eliminar kotlinOptions antiguo.
+          content, removed_options = re.subn(
+              r"""(?ms)^[ \t]*kotlinOptions\s*\{\s*jvmTarget\s*=\s*['"]17['"]\s*\}[ \t]*\n?""",
               "",
               content
           )
 
-          if removed == 0:
+          if removed_options == 0:
               raise SystemExit(
-                  "ERROR: No se encontró el bloque kotlinOptions esperado"
+                  "ERROR: No se encontró kotlinOptions esperado"
               )
 
-          # 6. Configurar JVM 17 dentro del bloque kotlin existente.
+          # Eliminar kotlin.sourceSets antiguo.
+          old_source_sets = re.compile(
+              r"""(?ms)^[ \t]*sourceSets\s*\{\s*main\s*\{\s*kotlin\.srcDir\s+['"]java['"]\s*\}\s*\}\s*"""
+          )
+
+          content, removed_sources = old_source_sets.subn(
+              "",
+              content
+          )
+
+          if removed_sources == 0:
+              raise SystemExit(
+                  "ERROR: No se encontró el kotlin.sourceSets antiguo esperado"
+              )
+
+          # Comprobar que queda el bloque kotlin para compilerOptions.
           kotlin_match = re.search(
               r"(?m)^kotlin\s*\{",
               content
@@ -219,28 +226,33 @@ jobs:
 
           if not kotlin_match:
               raise SystemExit(
-                  "ERROR: No se encontró el bloque kotlin { }"
+                  "ERROR: No se encontró kotlin { }"
               )
 
-          insertion = kotlin_match.end()
+          # Agregar el directorio Kotlin mediante AndroidSourceSet.kotlin.
+          migration = '''
+          android.sourceSets.named("main") {
+              kotlin.directories.add("java")
+          }
 
-          compiler_options = """
-              compilerOptions {
-                  jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-              }
-          """
+          '''
 
           content = (
-              content[:insertion]
-              + "\n"
-              + compiler_options
-              + content[insertion:]
+              content[:kotlin_match.start()]
+              + migration
+              + content[kotlin_match.start():]
           )
 
-          # 7. Verificaciones para impedir otro parche incompleto.
+          # Verificar que no quede la configuración antigua.
           if re.search(r"(?m)^[ \t]*kotlinOptions\s*\{", content):
+              raise SystemExit("ERROR: Sigue existiendo kotlinOptions")
+
+          if re.search(
+              r"(?m)^[ \t]*sourceSets\s*\{\s*$",
+              content[content.find("kotlin {"):],
+          ):
               raise SystemExit(
-                  "ERROR: Todavía existe kotlinOptions"
+                  "ERROR: Sigue existiendo kotlin.sourceSets"
               )
 
           compile_sdks = re.findall(
@@ -250,49 +262,31 @@ jobs:
 
           if len(compile_sdks) != 1:
               raise SystemExit(
-                  f"ERROR: Se encontraron {len(compile_sdks)} declaraciones compileSdk"
+                  f"ERROR: Se encontraron {len(compile_sdks)} compileSdk"
+              )
+
+          if "kotlin.directories.add(\"java\")" not in content:
+              raise SystemExit(
+                  "ERROR: No se agregó el directorio Kotlin"
               )
 
           if "JvmTarget.JVM_17" not in content:
               raise SystemExit(
-                  "ERROR: No se configuró Kotlin JVM 17"
+                  "ERROR: Falta JVM 17"
               )
 
           path.write_text(content)
 
-          print("CONFIGURACION GRADLE CORREGIDA")
-          print("compileSdk: 36")
+          print("MIGRACION GRADLE COMPLETADA")
+          print("Android API: 36")
           print("Kotlin JVM: 17")
-          print("kotlinOptions antiguo: eliminado")
-          print("Plugin Kotlin redundante: eliminado")
+          print("Plugin Kotlin redundante eliminado")
+          print("kotlin.sourceSets eliminado")
+          print("android.sourceSets.kotlin configurado")
           print("")
-          print("===== BUILD.GRADLE FINAL =====")
+          print("===== BUILD.GRADLE RESULTANTE =====")
           print(content)
           PY
-
-      # NUEVO: PERMITIR SOURCE SETS DE KOTLIN CON AGP 9
-
-      - name: Permitir source sets de Kotlin (AGP 9)
-        run: |
-          set -e
-
-          # A nivel de proyecto
-          PROP_FILE="$HOME/kodi-build/tools/android/packaging/xbmc/gradle.properties"
-          touch "$PROP_FILE"
-          sed -i '/^android.disallowKotlinSourceSets/d' "$PROP_FILE"
-          echo "android.disallowKotlinSourceSets=false" >> "$PROP_FILE"
-
-          # A nivel de usuario (por si el proyecto regenera su gradle.properties)
-          mkdir -p "$HOME/.gradle"
-          USER_PROP="$HOME/.gradle/gradle.properties"
-          touch "$USER_PROP"
-          sed -i '/^android.disallowKotlinSourceSets/d' "$USER_PROP"
-          echo "android.disallowKotlinSourceSets=false" >> "$USER_PROP"
-
-          echo "===== gradle.properties (proyecto) ====="
-          cat "$PROP_FILE"
-          echo "===== gradle.properties (usuario) ====="
-          cat "$USER_PROP"
 
       # PERMISOS GRADLE
 
@@ -313,12 +307,11 @@ jobs:
           for WRAPPER in "${WRAPPERS[@]}"; do
             chmod 755 "$WRAPPER"
             test -x "$WRAPPER"
-            ls -l "$WRAPPER"
           done
 
-          echo "Permisos corregidos"
+          echo "Permisos Gradle corregidos"
 
-      # DIAGNÓSTICO ANTES DEL APK
+      # VERIFICAR CONFIGURACIÓN
 
       - name: Verificar configuración Gradle
         run: |
@@ -327,18 +320,23 @@ jobs:
           BUILD_FILE="$HOME/kodi-build/tools/android/packaging/xbmc/build.gradle"
 
           echo "===== CONFIGURACION FINAL ====="
+
           grep -n -E \
-            'compileSdk|kotlinOptions|compilerOptions|JvmTarget|namespace|targetSdk' \
+            'compileSdk|kotlinOptions|compilerOptions|JvmTarget|sourceSets|kotlin.directories' \
             "$BUILD_FILE"
 
-          if grep -q 'kotlinOptions' "$BUILD_FILE"; then
-            echo "ERROR: kotlinOptions sigue presente"
-            exit 1
-          fi
+          ! grep -q 'kotlinOptions' "$BUILD_FILE"
 
           test "$(grep -cE '^[[:space:]]*compileSdk([[:space:]]|=)' "$BUILD_FILE")" -eq 1
 
-          echo "Verificación completada"
+          grep -q 'kotlin.directories.add("java")' "$BUILD_FILE"
+
+          if grep -A5 'kotlin {' "$BUILD_FILE" | grep -q 'sourceSets'; then
+            echo "ERROR: Sigue existiendo kotlin.sourceSets"
+            exit 1
+          fi
+
+          echo "Configuración verificada"
 
       # GENERAR APK
 
@@ -390,3 +388,4 @@ jobs:
           path: ${{ runner.temp }}/apk/*.apk
           if-no-files-found: error
           retention-days: 7
+          
