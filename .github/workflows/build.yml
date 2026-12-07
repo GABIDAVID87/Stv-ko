@@ -1,3 +1,4 @@
+
 name: Compilar Kodi APK - Segovia TV
 
 on:
@@ -19,33 +20,20 @@ jobs:
     env:
       KODI_SOURCE: SegoviaTV_Kodi_Integrado
       ANDROID_NDK_VERSION: 28.2.13676358
-      ANDROID_PLATFORM: android-37
+      ANDROID_PLATFORM: android-37.0
       ANDROID_BUILD_TOOLS: 37.0.0
 
     steps:
-
-      # --------------------------------------------------
-      # 1. DESCARGAR EL REPOSITORIO
-      # --------------------------------------------------
-
       - name: Descargar repositorio
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-
-      # --------------------------------------------------
-      # 2. JAVA 17
-      # --------------------------------------------------
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      # --------------------------------------------------
-      # 3. DEPENDENCIAS DE UBUNTU
-      # --------------------------------------------------
 
       - name: Instalar dependencias
         run: |
@@ -79,18 +67,10 @@ jobs:
             zlib1g-dev \
             libtool
 
-      # --------------------------------------------------
-      # 4. CONFIGURAR ANDROID SDK
-      # --------------------------------------------------
-
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
-
-      # --------------------------------------------------
-      # 5. INSTALAR ANDROID 37 Y NDK
-      # --------------------------------------------------
 
       - name: Instalar SDK, Build Tools y NDK
         run: |
@@ -106,17 +86,7 @@ jobs:
           echo "NDKROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
           echo "SDKROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-          echo "Android SDK:"
-          echo "$ANDROID_HOME"
-
-          echo "Android NDK:"
-          echo "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
-
-      # --------------------------------------------------
-      # 6. COMPROBAR EL PROYECTO
-      # --------------------------------------------------
-
-      - name: Comprobar código fuente de Kodi
+      - name: Comprobar código fuente
         run: |
           if [ ! -d "$KODI_SOURCE" ]; then
             echo "ERROR: No se encuentra $KODI_SOURCE"
@@ -128,23 +98,14 @@ jobs:
             exit 1
           fi
 
-          echo "Proyecto Kodi encontrado correctamente"
-          ls -la "$KODI_SOURCE"
+          echo "Código fuente encontrado"
 
-      # --------------------------------------------------
-      # 7. PREPARAR DIRECTORIOS
-      # --------------------------------------------------
-
-      - name: Preparar directorios de compilación
+      - name: Preparar directorios
         run: |
           mkdir -p "$HOME/android-tools/xbmc-tarballs"
           mkdir -p "$HOME/android-tools/xbmc-depends"
           mkdir -p "$HOME/kodi-build"
           mkdir -p "$HOME/.android"
-
-      # --------------------------------------------------
-      # 8. RECUPERAR CACHÉ
-      # --------------------------------------------------
 
       - name: Recuperar caché de Kodi
         uses: actions/cache/restore@v4
@@ -158,10 +119,6 @@ jobs:
           key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-segovia-kodi-arm64-
-
-      # --------------------------------------------------
-      # 9. CREAR DEBUG KEYSTORE
-      # --------------------------------------------------
 
       - name: Crear certificado Android
         run: |
@@ -178,15 +135,10 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # --------------------------------------------------
-      # 10. PREPARAR KODI
-      # --------------------------------------------------
-
       - name: Preparar Kodi
         working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
           chmod 755 ./bootstrap
-
           ./bootstrap
 
           ./configure \
@@ -195,79 +147,51 @@ jobs:
             --enable-optimizations \
             --disable-debug
 
-      # --------------------------------------------------
-      # 11. COMPILAR DEPENDENCIAS
-      # --------------------------------------------------
-
       - name: Compilar dependencias de Kodi
         working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
           make -j2
 
-      # --------------------------------------------------
-      # 12. GENERAR SISTEMA CMAKE
-      # --------------------------------------------------
-
-      - name: Generar sistema de compilación CMake
+      - name: Generar sistema CMake
         working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
           make -C tools/depends/target/cmakebuildsys \
             BUILD_DIR="$HOME/kodi-build"
 
-      # --------------------------------------------------
-      # 13. COMPILAR MOTOR KODI
-      # --------------------------------------------------
-
       - name: Compilar motor Kodi
         run: |
           cd "$HOME/kodi-build"
-
           make -j2
 
-      # --------------------------------------------------
-      # 14. CORREGIR PERMISOS DE GRADLE
-      # --------------------------------------------------
-
+      # ÚNICA CORRECCIÓN: permisos de Gradle
       - name: Corregir permisos de Gradle
         run: |
-          echo "Buscando Gradle Wrapper..."
+          echo "Buscando todos los Gradle Wrapper..."
 
-          find "$KODI_SOURCE" "$HOME/kodi-build" \
-            -name "gradlew" \
+          find "$HOME" "$GITHUB_WORKSPACE/$KODI_SOURCE" \
+            -type f -name "gradlew" \
             -print \
             -exec chmod 755 {} \;
 
-          echo "Verificando permisos..."
+          echo "Comprobando permisos..."
 
-          find "$KODI_SOURCE" "$HOME/kodi-build" \
-            -name "gradlew" \
+          find "$HOME" "$GITHUB_WORKSPACE/$KODI_SOURCE" \
+            -type f -name "gradlew" \
             -exec ls -l {} \;
 
-          echo "Permisos corregidos"
-
-      # --------------------------------------------------
-      # 15. GENERAR APK ANDROID
-      # --------------------------------------------------
+          echo "Verificación terminada"
 
       - name: Generar APK de Kodi
         run: |
           cd "$HOME/kodi-build"
-
           make apk
-
-      # --------------------------------------------------
-      # 16. BUSCAR APK GENERADA
-      # --------------------------------------------------
 
       - name: Localizar APK
         run: |
-          echo "Buscando archivos APK..."
-
           mkdir -p "$GITHUB_WORKSPACE/apk-output"
 
           APK=$(find "$KODI_SOURCE" "$HOME/kodi-build" \
-            -type f \
-            -name "*.apk" \
+            -type f -name "*.apk" \
             -print -quit)
 
           if [ -z "$APK" ]; then
@@ -275,18 +199,11 @@ jobs:
             exit 1
           fi
 
-          echo "APK encontrada:"
-          echo "$APK"
+          echo "APK encontrada: $APK"
 
           cp "$APK" "$GITHUB_WORKSPACE/apk-output/"
 
-          echo "APK preparada para descargar"
-
           ls -lh "$GITHUB_WORKSPACE/apk-output"
-
-      # --------------------------------------------------
-      # 17. GUARDAR CACHÉ DE KODI
-      # --------------------------------------------------
 
       - name: Guardar caché de Kodi compilado
         if: always() && !cancelled()
@@ -300,15 +217,12 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
 
-      # --------------------------------------------------
-      # 18. SUBIR APK
-      # --------------------------------------------------
-
       - name: Publicar APK compilada
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Segovia-TV-Kodi-APK
+          name: SegoviaTV-Kodi-ARM64
           path: apk-output/*.apk
           if-no-files-found: error
           retention-days: 14
+          
