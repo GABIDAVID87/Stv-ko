@@ -270,6 +270,30 @@ jobs:
           print(content)
           PY
 
+      # NUEVO: PERMITIR SOURCE SETS DE KOTLIN CON AGP 9
+
+      - name: Permitir source sets de Kotlin (AGP 9)
+        run: |
+          set -e
+
+          # A nivel de proyecto
+          PROP_FILE="$HOME/kodi-build/tools/android/packaging/xbmc/gradle.properties"
+          touch "$PROP_FILE"
+          sed -i '/^android.disallowKotlinSourceSets/d' "$PROP_FILE"
+          echo "android.disallowKotlinSourceSets=false" >> "$PROP_FILE"
+
+          # A nivel de usuario (por si el proyecto regenera su gradle.properties)
+          mkdir -p "$HOME/.gradle"
+          USER_PROP="$HOME/.gradle/gradle.properties"
+          touch "$USER_PROP"
+          sed -i '/^android.disallowKotlinSourceSets/d' "$USER_PROP"
+          echo "android.disallowKotlinSourceSets=false" >> "$USER_PROP"
+
+          echo "===== gradle.properties (proyecto) ====="
+          cat "$PROP_FILE"
+          echo "===== gradle.properties (usuario) ====="
+          cat "$USER_PROP"
+
       # PERMISOS GRADLE
 
       - name: Corregir permisos de Gradle
@@ -366,4 +390,3 @@ jobs:
           path: ${{ runner.temp }}/apk/*.apk
           if-no-files-found: error
           retention-days: 7
-          
