@@ -219,4 +219,3 @@ jobs:
           path: ${{ runner.temp }}/apk/*.apk
           if-no-files-found: error
           retention-days: 7
-          
