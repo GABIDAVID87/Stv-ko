@@ -43,7 +43,7 @@ jobs:
       - name: Instalar Android SDK y NDK
         run: |
           sdkmanager --install \
-            "platforms;android-37.0" \
+            "platforms;android-37" \
             "build-tools;37.0.0" \
             "ndk;${NDK_VERSION}"
 
@@ -59,6 +59,7 @@ jobs:
 
       - name: Comprobar código fuente
         run: |
+          set -e
           test -d "$KODI_SOURCE"
           test -f "$KODI_SOURCE/tools/depends/bootstrap"
           test -f "$KODI_SOURCE/docs/README.Android.md"
@@ -70,7 +71,7 @@ jobs:
           mkdir -p "$HOME/android-tools/xbmc-depends"
           mkdir -p "$HOME/kodi-build"
 
-      # RECUPERAR COMPILACIONES ANTERIORES
+      # RECUPERAR CACHÉ
 
       - name: Recuperar caché de Kodi
         uses: actions/cache/restore@v4
@@ -84,6 +85,8 @@ jobs:
           key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-segovia-kodi-arm64-
+
+      # FIRMA DEBUG
 
       - name: Crear clave de firma debug
         run: |
@@ -101,11 +104,15 @@ jobs:
               -validity 10000
           fi
 
+      # BOOTSTRAP
+
       - name: Preparar Bootstrap Kodi
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
         run: |
           chmod +x bootstrap
           bash ./bootstrap
+
+      # DEPENDENCIAS ARM64
 
       - name: Configurar dependencias Kodi ARM64
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
@@ -122,63 +129,116 @@ jobs:
         run: |
           make -j2
 
+      # CMAKE
+
       - name: Configurar compilación CMake
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
           make -C tools/depends/target/cmakebuildsys \
             BUILD_DIR="$HOME/kodi-build"
 
+      # MOTOR KODI
+
       - name: Compilar motor Kodi
         run: |
           cd "$HOME/kodi-build"
           make -j2
 
-      # CORREGIR PERMISOS DEL GRADLE WRAPPER
-      # TANTO EN EL CÓDIGO FUENTE COMO EN EL BUILD
+      # CORREGIR GRADLE Y AGP 9
 
-      - name: Corregir permisos de todos los Gradle Wrapper
+      - name: Corregir configuración Gradle de Kodi
         run: |
           set -e
 
-          echo "Buscando Gradle Wrapper..."
+          BUILD_FILE="$HOME/kodi-build/tools/android/packaging/xbmc/build.gradle"
+
+          test -f "$BUILD_FILE"
+
+          echo "Configuración original:"
+          cat "$BUILD_FILE"
+
+          python3 - "$BUILD_FILE" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          content = path.read_text()
+
+          # Eliminar plugin Kotlin redundante de AGP 9.
+          content = re.sub(
+              r"(?m)^[ \t]*(?:id\s*\(?\s*['\"]org\.jetbrains\.kotlin\.android['\"]\s*\)?|apply\s+plugin:\s*['\"](?:org\.jetbrains\.kotlin\.android|kotlin-android)['\"])[ \t]*\n",
+              "",
+              content
+          )
+
+          # Añadir compileSdk si no existe.
+          if not re.search(
+              r"(?m)^\s*compileSdk(?:Version)?\s*(?:\(?\s*)\d+",
+              content
+          ):
+              match = re.search(
+                  r"(?m)^(\s*)android\s*\{",
+                  content
+              )
+
+              if not match:
+                  raise SystemExit(
+                      "ERROR: No se encontró el bloque android {}"
+                  )
+
+              indent = match.group(1) + "    "
+              insertion = match.end()
+
+              content = (
+                  content[:insertion]
+                  + "\n"
+                  + indent
+                  + "compileSdk 37\n"
+                  + content[insertion:]
+              )
+
+          path.write_text(content)
+
+          print("Configuración corregida:")
+          print(path.read_text())
+          PY
+
+      # PERMISOS GRADLE
+
+      - name: Corregir permisos de Gradle
+        run: |
+          set -e
 
           mapfile -t WRAPPERS < <(
             find "$KODI_SOURCE" "$HOME/kodi-build" \
-              -type f -name "gradlew"
+              -type f -name gradlew
           )
 
           if [ "${#WRAPPERS[@]}" -eq 0 ]; then
-            echo "ERROR: No se encontró ningún archivo gradlew"
+            echo "ERROR: No se encontraron archivos gradlew"
             exit 1
           fi
 
           for WRAPPER in "${WRAPPERS[@]}"; do
-            echo "Corrigiendo: $WRAPPER"
             chmod 755 "$WRAPPER"
-
-            if [ ! -x "$WRAPPER" ]; then
-              echo "ERROR: Gradle sigue sin permisos: $WRAPPER"
-              exit 1
-            fi
-
+            test -x "$WRAPPER"
             ls -l "$WRAPPER"
           done
 
-          echo "Todos los Gradle Wrapper tienen permisos de ejecución."
+          echo "Permisos Gradle corregidos"
 
       # GENERAR APK
 
       - name: Generar APK Kodi Android
         run: |
           set -e
-
           cd "$HOME/kodi-build"
 
-          echo "Iniciando empaquetado de Kodi..."
-
+          echo "Iniciando generación del APK..."
           make apk
 
-      # GUARDAR MOTOR COMPILADO
+      # GUARDAR CACHÉ
 
       - name: Guardar caché de Kodi compilado
         if: always() && !cancelled()
@@ -201,13 +261,14 @@ jobs:
 
           mkdir -p "$RUNNER_TEMP/apk"
 
-          find "$KODI_SOURCE" -type f -name "*.apk" \
-            -exec cp {} "$RUNNER_TEMP/apk/" \;
+          find "$KODI_SOURCE" "$HOME/kodi-build" \
+            -type f -name "*.apk" \
+            -exec cp -n {} "$RUNNER_TEMP/apk/" \;
 
           echo "APK encontrados:"
           ls -lh "$RUNNER_TEMP/apk"
 
-          test -n "$(find "$RUNNER_TEMP/apk" -type f -name "*.apk")"
+          test -n "$(find "$RUNNER_TEMP/apk" -type f -name '*.apk')"
 
       # SUBIR APK
 
@@ -219,3 +280,4 @@ jobs:
           path: ${{ runner.temp }}/apk/*.apk
           if-no-files-found: error
           retention-days: 7
+          
