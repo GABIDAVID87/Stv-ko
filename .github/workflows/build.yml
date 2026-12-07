@@ -19,7 +19,7 @@ jobs:
     env:
       KODI_SOURCE: SegoviaTV_Kodi_Integrado
       ANDROID_NDK_VERSION: 28.2.13676358
-      ANDROID_PLATFORM: android-37.0
+      ANDROID_PLATFORM: android-37
       ANDROID_BUILD_TOOLS: 37.0.0
 
     steps:
@@ -96,7 +96,47 @@ jobs:
           echo "NDKROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
           echo "SDKROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      # 6. PREPARAR DIRECTORIOS
+      # 6. ENCONTRAR LA RAÍZ REAL DE KODI
+
+      - name: Localizar código fuente de Kodi
+        shell: bash
+        run: |
+          echo "Buscando la carpeta real de Kodi..."
+
+          KODI_ROOT=""
+
+          while IFS= read -r -d '' FILE; do
+            DIR=$(dirname "$FILE")
+
+            if [ -d "$DIR/tools/depends/target/cmakebuildsys" ]; then
+              KODI_ROOT="$DIR"
+              break
+            fi
+          done < <(
+            find "$GITHUB_WORKSPACE" \
+              -type f \
+              -name "configure.ac" \
+              -print0
+          )
+
+          if [ -z "$KODI_ROOT" ]; then
+            echo "ERROR: No se encontró la raíz de Kodi."
+            echo "Directorios del proyecto:"
+            find "$GITHUB_WORKSPACE" -maxdepth 5 -type d
+            echo "Archivos bootstrap encontrados:"
+            find "$GITHUB_WORKSPACE" -type f -name bootstrap
+            exit 1
+          fi
+
+          echo "Kodi encontrado en:"
+          echo "$KODI_ROOT"
+
+          echo "KODI_SOURCE=$KODI_ROOT" >> "$GITHUB_ENV"
+
+          echo "Contenido de la raíz:"
+          ls -la "$KODI_ROOT"
+
+      # 7. PREPARAR DIRECTORIOS
 
       - name: Preparar directorios
         run: |
@@ -105,7 +145,7 @@ jobs:
           mkdir -p "$HOME/kodi-build"
           mkdir -p "$HOME/.android"
 
-      # 7. RECUPERAR CACHÉ
+      # 8. RECUPERAR CACHÉ
 
       - name: Recuperar caché de Kodi
         uses: actions/cache/restore@v4
@@ -120,7 +160,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-segovia-kodi-arm64-
 
-      # 8. CERTIFICADO ANDROID
+      # 9. CERTIFICADO ANDROID
 
       - name: Crear certificado Android
         run: |
@@ -137,13 +177,22 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # 9. BOOTSTRAP Y CONFIGURE
+      # 10. PREPARAR KODI
 
       - name: Preparar Kodi
-        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
-          chmod 755 ./bootstrap
-          ./bootstrap
+          cd "$KODI_SOURCE"
+
+          if [ -f "./bootstrap" ]; then
+            chmod 755 ./bootstrap
+            ./bootstrap
+          elif [ -f "./configure" ]; then
+            echo "Ya existe configure. Se omite bootstrap."
+          else
+            echo "ERROR: No existe bootstrap ni configure."
+            ls -la
+            exit 1
+          fi
 
           ./configure \
             --host=arm-linux-androideabi \
@@ -151,81 +200,80 @@ jobs:
             --enable-optimizations \
             --disable-debug
 
-      # 10. COMPILAR DEPENDENCIAS
+      # 11. COMPILAR DEPENDENCIAS
 
       - name: Compilar dependencias de Kodi
-        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
+          cd "$KODI_SOURCE"
           make -j2
 
-      # 11. GENERAR CMAKE
+      # 12. GENERAR CMAKE
 
       - name: Generar sistema CMake
-        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
+          cd "$KODI_SOURCE"
+
           make -C tools/depends/target/cmakebuildsys \
             BUILD_DIR="$HOME/kodi-build"
 
-      # 12. COMPILAR MOTOR KODI
+      # 13. COMPILAR MOTOR KODI
 
       - name: Compilar motor Kodi
         run: |
           cd "$HOME/kodi-build"
           make -j2
 
-      # 13. CORREGIR GRADLE WRAPPER
-      # Esta es la reparación de la generación de APK.
+      # 14. CORREGIR PERMISOS DE GRADLE
 
       - name: Corregir permisos de Gradle
         run: |
           echo "Buscando Gradle Wrapper..."
 
-          find "$GITHUB_WORKSPACE/$KODI_SOURCE" \
-               "$HOME/kodi-build" \
-               -name "gradlew" \
-               -exec chmod 755 {} \; \
-               -print
+          find "$GITHUB_WORKSPACE" "$HOME/kodi-build" \
+            -type f \
+            -name "gradlew" \
+            -print \
+            -exec chmod 755 {} \;
 
-          echo "Verificando Gradle Wrapper..."
+          echo "Verificando permisos..."
 
-          find "$GITHUB_WORKSPACE/$KODI_SOURCE" \
-               "$HOME/kodi-build" \
-               -name "gradlew" \
-               -exec ls -l {} \;
+          find "$GITHUB_WORKSPACE" "$HOME/kodi-build" \
+            -type f \
+            -name "gradlew" \
+            -exec ls -l {} \;
 
-          echo "Permisos de Gradle corregidos"
-
-      # 14. GENERAR APK
+      # 15. GENERAR APK
 
       - name: Generar APK de Kodi
         run: |
           cd "$HOME/kodi-build"
+
           make apk
 
-      # 15. LOCALIZAR APK
+      # 16. LOCALIZAR APK
 
       - name: Localizar APK
         run: |
           mkdir -p "$GITHUB_WORKSPACE/apk-output"
 
-          APK=$(find "$GITHUB_WORKSPACE/$KODI_SOURCE" \
-                     "$HOME/kodi-build" \
-                     -type f \
-                     -name "*.apk" \
-                     -print -quit)
+          APK=$(find "$KODI_SOURCE" "$HOME/kodi-build" \
+            -type f \
+            -name "*.apk" \
+            -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: No se encontró la APK"
+            echo "ERROR: No se encontró ninguna APK"
             exit 1
           fi
 
-          echo "APK encontrada: $APK"
+          echo "APK encontrada:"
+          echo "$APK"
 
           cp "$APK" "$GITHUB_WORKSPACE/apk-output/"
 
           ls -lh "$GITHUB_WORKSPACE/apk-output"
 
-      # 16. GUARDAR CACHÉ
+      # 17. GUARDAR CACHÉ
 
       - name: Guardar caché de Kodi compilado
         if: always() && !cancelled()
@@ -239,7 +287,7 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
 
-      # 17. PUBLICAR APK
+      # 18. PUBLICAR APK
 
       - name: Publicar APK compilada
         if: success()
