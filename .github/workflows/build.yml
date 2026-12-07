@@ -1,21 +1,41 @@
-name: Compilar Kodi APK
+name: Compilar Kodi APK - Segovia TV
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
-  build-android:
+  build:
+    name: Compilar Kodi para Android
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
 
     env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      NDK_VERSION: 28.2.13676358
       KODI_SOURCE: SegoviaTV_Kodi_Integrado
+      ANDROID_NDK_VERSION: 28.2.13676358
+      ANDROID_PLATFORM: android-37
+      ANDROID_BUILD_TOOLS: 37.0.0
 
     steps:
-      - name: Descargar código del repositorio
+
+      # --------------------------------------------------
+      # 1. DESCARGAR EL REPOSITORIO
+      # --------------------------------------------------
+
+      - name: Descargar repositorio
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # --------------------------------------------------
+      # 2. JAVA 17
+      # --------------------------------------------------
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
@@ -23,54 +43,109 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar dependencias de Linux
+      # --------------------------------------------------
+      # 3. DEPENDENCIAS DE UBUNTU
+      # --------------------------------------------------
+
+      - name: Instalar dependencias
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
-            autoconf automake autopoint bison \
-            build-essential cmake curl flex \
-            gawk g++ git gperf libtool \
-            lib32stdc++6 lib32z1 lib32z1-dev \
-            libcurl4-openssl-dev libssl-dev \
-            nasm ninja-build pkg-config \
-            python3 unzip zip yasm zlib1g-dev
+            autoconf \
+            automake \
+            autopoint \
+            bison \
+            build-essential \
+            cmake \
+            curl \
+            flex \
+            gawk \
+            g++ \
+            git \
+            gperf \
+            lib32stdc++6 \
+            lib32z1 \
+            lib32z1-dev \
+            libcurl4-openssl-dev \
+            libssl-dev \
+            nasm \
+            ninja-build \
+            pkg-config \
+            python3 \
+            unzip \
+            zip \
+            yasm \
+            zlib1g-dev \
+            libtool
+
+      # --------------------------------------------------
+      # 4. CONFIGURAR ANDROID SDK
+      # --------------------------------------------------
 
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
 
-      - name: Instalar Android SDK y NDK
-        run: |
-          sdkmanager --install \
-            "platforms;android-37.0" \
-            "build-tools;37.0.0" \
-            "ndk;${NDK_VERSION}"
+      # --------------------------------------------------
+      # 5. INSTALAR ANDROID 37 Y NDK
+      # --------------------------------------------------
 
-      - name: Aceptar licencias Android
+      - name: Instalar SDK, Build Tools y NDK
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses || true
 
-      - name: Configurar variables Android
-        run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-          echo "NDKROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sdkmanager \
+            "platform-tools" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          echo "NDKROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
           echo "SDKROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Comprobar código fuente
-        run: |
-          test -d "$KODI_SOURCE"
-          test -f "$KODI_SOURCE/tools/depends/bootstrap"
-          test -f "$KODI_SOURCE/docs/README.Android.md"
-          echo "Fuente Kodi encontrada correctamente"
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
 
-      - name: Crear directorios de compilación
+          echo "Android NDK:"
+          echo "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+
+      # --------------------------------------------------
+      # 6. COMPROBAR EL PROYECTO
+      # --------------------------------------------------
+
+      - name: Comprobar código fuente de Kodi
+        run: |
+          if [ ! -d "$KODI_SOURCE" ]; then
+            echo "ERROR: No se encuentra $KODI_SOURCE"
+            exit 1
+          fi
+
+          if [ ! -f "$KODI_SOURCE/configure.ac" ]; then
+            echo "ERROR: No se encuentra configure.ac"
+            exit 1
+          fi
+
+          echo "Proyecto Kodi encontrado correctamente"
+          ls -la "$KODI_SOURCE"
+
+      # --------------------------------------------------
+      # 7. PREPARAR DIRECTORIOS
+      # --------------------------------------------------
+
+      - name: Preparar directorios de compilación
         run: |
           mkdir -p "$HOME/android-tools/xbmc-tarballs"
           mkdir -p "$HOME/android-tools/xbmc-depends"
           mkdir -p "$HOME/kodi-build"
+          mkdir -p "$HOME/.android"
 
-      # RECUPERAR COMPILACIONES ANTERIORES
+      # --------------------------------------------------
+      # 8. RECUPERAR CACHÉ
+      # --------------------------------------------------
+
       - name: Recuperar caché de Kodi
         uses: actions/cache/restore@v4
         with:
@@ -84,67 +159,135 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-segovia-kodi-arm64-
 
-      - name: Crear clave de firma debug
+      # --------------------------------------------------
+      # 9. CREAR DEBUG KEYSTORE
+      # --------------------------------------------------
+
+      - name: Crear certificado Android
         run: |
-          mkdir -p "$HOME/.android"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkey \
+            keytool -genkeypair \
+              -v \
               -keystore "$HOME/.android/debug.keystore" \
-              -alias androiddebugkey \
-              -dname "CN=Android Debug,O=Android,C=US" \
               -storepass android \
+              -alias androiddebugkey \
               -keypass android \
               -keyalg RSA \
               -keysize 2048 \
-              -validity 10000
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Preparar Bootstrap Kodi
-        working-directory: SegoviaTV_Kodi_Integrado/tools/depends
-        run: |
-          chmod +x bootstrap
-          bash ./bootstrap
+      # --------------------------------------------------
+      # 10. PREPARAR KODI
+      # --------------------------------------------------
 
-      - name: Configurar dependencias Kodi ARM64
-        working-directory: SegoviaTV_Kodi_Integrado/tools/depends
+      - name: Preparar Kodi
+        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
+          chmod 755 ./bootstrap
+
+          ./bootstrap
+
           ./configure \
-            --with-tarballs="$HOME/android-tools/xbmc-tarballs" \
-            --host=aarch64-linux-android \
-            --with-sdk-path="$ANDROID_HOME" \
-            --with-ndk-path="$ANDROID_NDK_HOME" \
-            --prefix="$HOME/android-tools/xbmc-depends"
+            --host=arm-linux-androideabi \
+            --with-platform=android \
+            --enable-optimizations \
+            --disable-debug
 
-      - name: Compilar dependencias Kodi
-        working-directory: SegoviaTV_Kodi_Integrado/tools/depends
+      # --------------------------------------------------
+      # 11. COMPILAR DEPENDENCIAS
+      # --------------------------------------------------
+
+      - name: Compilar dependencias de Kodi
+        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
           make -j2
 
-      - name: Configurar compilación CMake
-        working-directory: SegoviaTV_Kodi_Integrado
+      # --------------------------------------------------
+      # 12. GENERAR SISTEMA CMAKE
+      # --------------------------------------------------
+
+      - name: Generar sistema de compilación CMake
+        working-directory: ${{ github.workspace }}/SegoviaTV_Kodi_Integrado
         run: |
           make -C tools/depends/target/cmakebuildsys \
             BUILD_DIR="$HOME/kodi-build"
 
+      # --------------------------------------------------
+      # 13. COMPILAR MOTOR KODI
+      # --------------------------------------------------
+
       - name: Compilar motor Kodi
-        working-directory: SegoviaTV_Kodi_Integrado
         run: |
           cd "$HOME/kodi-build"
+
           make -j2
 
-      # CORREGIR EL ERROR ENCONTRADO EN LA PRIMERA COMPILACIÓN
+      # --------------------------------------------------
+      # 14. CORREGIR PERMISOS DE GRADLE
+      # --------------------------------------------------
+
       - name: Corregir permisos de Gradle
         run: |
-          find "$KODI_SOURCE" -type f -name "gradlew" -exec chmod +x {} \;
-          echo "Permisos de Gradle corregidos"
+          echo "Buscando Gradle Wrapper..."
 
-      - name: Generar APK
-        working-directory: SegoviaTV_Kodi_Integrado
+          find "$KODI_SOURCE" "$HOME/kodi-build" \
+            -name "gradlew" \
+            -print \
+            -exec chmod 755 {} \;
+
+          echo "Verificando permisos..."
+
+          find "$KODI_SOURCE" "$HOME/kodi-build" \
+            -name "gradlew" \
+            -exec ls -l {} \;
+
+          echo "Permisos corregidos"
+
+      # --------------------------------------------------
+      # 15. GENERAR APK ANDROID
+      # --------------------------------------------------
+
+      - name: Generar APK de Kodi
         run: |
           cd "$HOME/kodi-build"
+
           make apk
 
-      # GUARDAR EL MOTOR COMPILADO INCLUSO SI FALLA EL APK
+      # --------------------------------------------------
+      # 16. BUSCAR APK GENERADA
+      # --------------------------------------------------
+
+      - name: Localizar APK
+        run: |
+          echo "Buscando archivos APK..."
+
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+
+          APK=$(find "$KODI_SOURCE" "$HOME/kodi-build" \
+            -type f \
+            -name "*.apk" \
+            -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: No se encontró ninguna APK"
+            exit 1
+          fi
+
+          echo "APK encontrada:"
+          echo "$APK"
+
+          cp "$APK" "$GITHUB_WORKSPACE/apk-output/"
+
+          echo "APK preparada para descargar"
+
+          ls -lh "$GITHUB_WORKSPACE/apk-output"
+
+      # --------------------------------------------------
+      # 17. GUARDAR CACHÉ DE KODI
+      # --------------------------------------------------
+
       - name: Guardar caché de Kodi compilado
         if: always() && !cancelled()
         uses: actions/cache/save@v4
@@ -157,20 +300,15 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
 
-      - name: Buscar APK generado
-        if: success()
-        run: |
-          mkdir -p "$RUNNER_TEMP/apk"
-          find "$KODI_SOURCE" -type f -name "*.apk" \
-            -exec cp {} "$RUNNER_TEMP/apk/" \;
-          ls -lh "$RUNNER_TEMP/apk"
+      # --------------------------------------------------
+      # 18. SUBIR APK
+      # --------------------------------------------------
 
-      - name: Subir APK para descargar
+      - name: Publicar APK compilada
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: SegoviaTV-Kodi-ARM64
-          path: ${{ runner.temp }}/apk/*.apk
+          name: Segovia-TV-Kodi-APK
+          path: apk-output/*.apk
           if-no-files-found: error
-          retention-days: 7
-          
+          retention-days: 14
