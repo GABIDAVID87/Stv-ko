@@ -70,18 +70,34 @@ jobs:
           mkdir -p "$HOME/android-tools/xbmc-depends"
           mkdir -p "$HOME/kodi-build"
 
+      # RECUPERAR COMPILACIONES ANTERIORES
+      - name: Recuperar caché de Kodi
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/kodi-build
+            ~/android-tools/xbmc-tarballs
+            ~/android-tools/xbmc-depends
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-segovia-kodi-arm64-
+
       - name: Crear clave de firma debug
         run: |
           mkdir -p "$HOME/.android"
-          keytool -genkey \
-            -keystore "$HOME/.android/debug.keystore" \
-            -alias androiddebugkey \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -storepass android \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkey \
+              -keystore "$HOME/.android/debug.keystore" \
+              -alias androiddebugkey \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -storepass android \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+          fi
 
       - name: Preparar Bootstrap Kodi
         working-directory: SegoviaTV_Kodi_Integrado/tools/depends
@@ -116,13 +132,33 @@ jobs:
           cd "$HOME/kodi-build"
           make -j2
 
+      # CORREGIR EL ERROR ENCONTRADO EN LA PRIMERA COMPILACIÓN
+      - name: Corregir permisos de Gradle
+        run: |
+          find "$KODI_SOURCE" -type f -name "gradlew" -exec chmod +x {} \;
+          echo "Permisos de Gradle corregidos"
+
       - name: Generar APK
         working-directory: SegoviaTV_Kodi_Integrado
         run: |
           cd "$HOME/kodi-build"
           make apk
 
+      # GUARDAR EL MOTOR COMPILADO INCLUSO SI FALLA EL APK
+      - name: Guardar caché de Kodi compilado
+        if: always() && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/kodi-build
+            ~/android-tools/xbmc-tarballs
+            ~/android-tools/xbmc-depends
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-segovia-kodi-arm64-${{ github.run_id }}
+
       - name: Buscar APK generado
+        if: success()
         run: |
           mkdir -p "$RUNNER_TEMP/apk"
           find "$KODI_SOURCE" -type f -name "*.apk" \
@@ -130,6 +166,7 @@ jobs:
           ls -lh "$RUNNER_TEMP/apk"
 
       - name: Subir APK para descargar
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: SegoviaTV-Kodi-ARM64
