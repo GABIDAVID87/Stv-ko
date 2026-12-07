@@ -40,8 +40,6 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      # ANDROID API 36
-
       - name: Instalar Android SDK y NDK
         run: |
           sdkmanager --install \
@@ -164,48 +162,111 @@ jobs:
           path = pathlib.Path(sys.argv[1])
           content = path.read_text()
 
-          # Retirar plugin Kotlin redundante en AGP 9.
+          # 1. Quitar el plugin Kotlin redundante de AGP 9.
           content = re.sub(
-              r"(?m)^[ \t]*(?:id\s*\(?\s*['\"]org\.jetbrains\.kotlin\.android['\"]\s*\)?|apply\s+plugin:\s*['\"](?:org\.jetbrains\.kotlin\.android|kotlin-android)['\"])[ \t]*\n",
+              r"""(?m)^[ \t]*(?:id\s*\(?\s*['"]org\.jetbrains\.kotlin\.android['"]\s*\)?|apply\s+plugin:\s*['"](?:org\.jetbrains\.kotlin\.android|kotlin-android)['"])[ \t]*\n""",
               "",
               content
           )
 
-          # Configurar API 36.
-          if re.search(
-              r"(?m)^\s*compileSdk(?:Version)?\s*(?:\(?\s*)\d+",
+          # 2. Localizar el bloque android.
+          android_match = re.search(
+              r"(?m)^android\s*\{",
               content
-          ):
-              content = re.sub(
-                  r"(?m)^(\s*)compileSdk(?:Version)?\s*(?:\(?\s*)\d+.*$",
-                  r"\g<1>compileSdk 36",
-                  content
+          )
+
+          if not android_match:
+              raise SystemExit("ERROR: No se encontró android { }")
+
+          # 3. Eliminar TODAS las declaraciones compileSdk del archivo.
+          content = re.sub(
+              r"(?m)^[ \t]*compileSdk(?:Version)?\s*(?:=\s*)?\d+[ \t]*\n",
+              "",
+              content
+          )
+
+          # 4. Insertar una sola declaración compileSdk 36.
+          android_match = re.search(
+              r"(?m)^android\s*\{",
+              content
+          )
+
+          insertion = android_match.end()
+
+          content = (
+              content[:insertion]
+              + "\n    compileSdk 36\n"
+              + content[insertion:]
+          )
+
+          # 5. Eliminar kotlinOptions del bloque android.
+          content, removed = re.subn(
+              r"(?ms)^[ \t]*kotlinOptions\s*\{\s*jvmTarget\s*=\s*['\"]17['\"]\s*\}[ \t]*\n?",
+              "",
+              content
+          )
+
+          if removed == 0:
+              raise SystemExit(
+                  "ERROR: No se encontró el bloque kotlinOptions esperado"
               )
-          else:
-              match = re.search(
-                  r"(?m)^(\s*)android\s*\{",
-                  content
+
+          # 6. Configurar JVM 17 dentro del bloque kotlin existente.
+          kotlin_match = re.search(
+              r"(?m)^kotlin\s*\{",
+              content
+          )
+
+          if not kotlin_match:
+              raise SystemExit(
+                  "ERROR: No se encontró el bloque kotlin { }"
               )
 
-              if not match:
-                  raise SystemExit(
-                      "ERROR: No se encontró el bloque android"
-                  )
+          insertion = kotlin_match.end()
 
-              indent = match.group(1) + "    "
-              insertion = match.end()
+          compiler_options = """
+              compilerOptions {
+                  jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+              }
+          """
 
-              content = (
-                  content[:insertion]
-                  + "\n"
-                  + indent
-                  + "compileSdk 36\n"
-                  + content[insertion:]
+          content = (
+              content[:insertion]
+              + "\n"
+              + compiler_options
+              + content[insertion:]
+          )
+
+          # 7. Verificaciones para impedir otro parche incompleto.
+          if re.search(r"(?m)^[ \t]*kotlinOptions\s*\{", content):
+              raise SystemExit(
+                  "ERROR: Todavía existe kotlinOptions"
+              )
+
+          compile_sdks = re.findall(
+              r"(?m)^[ \t]*compileSdk(?:Version)?\s*(?:=\s*)?\d+",
+              content
+          )
+
+          if len(compile_sdks) != 1:
+              raise SystemExit(
+                  f"ERROR: Se encontraron {len(compile_sdks)} declaraciones compileSdk"
+              )
+
+          if "JvmTarget.JVM_17" not in content:
+              raise SystemExit(
+                  "ERROR: No se configuró Kotlin JVM 17"
               )
 
           path.write_text(content)
 
-          print("Gradle configurado para Android API 36")
+          print("CONFIGURACION GRADLE CORREGIDA")
+          print("compileSdk: 36")
+          print("Kotlin JVM: 17")
+          print("kotlinOptions antiguo: eliminado")
+          print("Plugin Kotlin redundante: eliminado")
+          print("")
+          print("===== BUILD.GRADLE FINAL =====")
           print(content)
           PY
 
@@ -232,6 +293,28 @@ jobs:
           done
 
           echo "Permisos corregidos"
+
+      # DIAGNÓSTICO ANTES DEL APK
+
+      - name: Verificar configuración Gradle
+        run: |
+          set -e
+
+          BUILD_FILE="$HOME/kodi-build/tools/android/packaging/xbmc/build.gradle"
+
+          echo "===== CONFIGURACION FINAL ====="
+          grep -n -E \
+            'compileSdk|kotlinOptions|compilerOptions|JvmTarget|namespace|targetSdk' \
+            "$BUILD_FILE"
+
+          if grep -q 'kotlinOptions' "$BUILD_FILE"; then
+            echo "ERROR: kotlinOptions sigue presente"
+            exit 1
+          fi
+
+          test "$(grep -cE '^[[:space:]]*compileSdk([[:space:]]|=)' "$BUILD_FILE")" -eq 1
+
+          echo "Verificación completada"
 
       # GENERAR APK
 
